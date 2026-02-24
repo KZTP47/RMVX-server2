@@ -1,0 +1,15 @@
+{
+  "name": "vxu-smart-server",
+  "version": "3.0.0",
+  "description": "VXU Multiplayer Server — Game Relay + Web Dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "socket.io": "^4.7.2"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}
