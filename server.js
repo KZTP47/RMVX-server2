@@ -148,8 +148,18 @@ const gameServer = net.createServer((socket) => {
     socket.on('close', () => {
         const info = tcpClients.get(socket);
         if (info && info.id !== null) {
-            // If player was in battle, broadcast BATTLEEND before removing
+            // If player was in battle, notify partner and broadcast BATTLEEND
             if (info.battle_enemies) {
+                // Notify battle partner that this player disconnected
+                if (info.battle_partner) {
+                    const partner = httpClients.get(info.battle_partner) || null;
+                    // Also check TCP clients for the partner
+                    if (partner) {
+                        partner.queue.push(encode('BATTLEDC', info.id, info.name));
+                        partner.battle_partner = null;
+                    }
+                    info.battle_partner = null;
+                }
                 broadcast(encode('BATTLEEND', info.id), info.id);
                 log(`TCP BattleEnd (disconnect): ${info.name} (ID ${info.id})`);
             }
@@ -408,10 +418,11 @@ function handleApiBattleEnd(req, res) {
         info.lastPoll = Date.now();
         info.battle_enemies = null;
 
-        // Unlink battle partner
+        // Notify and unlink battle partner
         if (info.battle_partner) {
             const partner = httpClients.get(info.battle_partner);
             if (partner) {
+                partner.queue.push(encode('BATTLEDC', info.id, info.name));
                 partner.battle_partner = null;
             }
             info.battle_partner = null;
@@ -552,8 +563,17 @@ setInterval(() => {
     const now = Date.now();
     for (const [token, info] of httpClients) {
         if (now - info.lastPoll > HTTP_TIMEOUT) {
-            // If player was in battle, broadcast BATTLEEND before removing
+            // If player was in battle, notify partner and broadcast BATTLEEND
             if (info.battle_enemies) {
+                // Notify battle partner that this player timed out
+                if (info.battle_partner) {
+                    const partner = httpClients.get(info.battle_partner);
+                    if (partner) {
+                        partner.queue.push(encode('BATTLEDC', info.id, info.name));
+                        partner.battle_partner = null;
+                    }
+                    info.battle_partner = null;
+                }
                 broadcast(encode('BATTLEEND', info.id), info.id);
                 log(`HTTP BattleEnd (timeout): ${info.name} (ID ${info.id})`);
             }
