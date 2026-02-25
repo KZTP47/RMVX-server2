@@ -407,9 +407,98 @@ function handleApiBattleEnd(req, res) {
 
         info.lastPoll = Date.now();
         info.battle_enemies = null;
+
+        // Unlink battle partner
+        if (info.battle_partner) {
+            const partner = httpClients.get(info.battle_partner);
+            if (partner) {
+                partner.battle_partner = null;
+            }
+            info.battle_partner = null;
+        }
+
         broadcast(encode('BATTLEEND', info.id), info.id);
         log(`HTTP BattleEnd: ${info.name} (ID ${info.id})`);
         dashLog(`Battle Ended: ${info.name}`);
+
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        res.end('OK');
+    });
+}
+
+function handleApiBattleJoin(req, res) {
+    getBody(req).then(body => {
+        if (!body) { res.writeHead(400); res.end('Bad'); return; }
+        const parts = body.split(DELIM);
+        // parts[0] = joiner's token
+        // parts[1] = target player ID (Team 1)
+        // parts[2] = joiner's party data (comma-sep: name:maxhp:def,...)
+        if (parts.length < 3) { res.writeHead(400); res.end('Bad'); return; }
+
+        const token = parts[0];
+        const info = httpClients.get(token);
+        if (!info) { res.writeHead(401); res.end('Invalid token'); return; }
+
+        info.lastPoll = Date.now();
+        const targetPid = parseInt(parts[1]);
+        const partyData = parts[2];
+
+        // Find target player (Team 1) by ID
+        let targetToken = null;
+        let targetInfo = null;
+        for (const [t, i] of httpClients) {
+            if (i.id === targetPid) {
+                targetToken = t;
+                targetInfo = i;
+                break;
+            }
+        }
+
+        if (!targetInfo || !targetInfo.battle_enemies) {
+            res.writeHead(404); res.end('Battle not found'); return;
+        }
+
+        // Check if battle is full (already has a partner)
+        if (targetInfo.battle_partner) {
+            res.writeHead(409); res.end('Battle full'); return;
+        }
+
+        // Link partners
+        info.battle_partner = targetToken;
+        targetInfo.battle_partner = token;
+        info.battle_enemies = targetInfo.battle_enemies;
+
+        // Notify Team 1 that Team 2 joined (with party data)
+        targetInfo.queue.push(encode('BATTLEJOIN', info.id, info.name, partyData));
+
+        log(`HTTP BattleJoin: ${info.name} joined ${targetInfo.name}'s battle`);
+        dashLog(`Battle Joined: ${info.name} joined ${targetInfo.name}`);
+
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        res.end('OK');
+    });
+}
+
+function handleApiBattleAction(req, res) {
+    getBody(req).then(body => {
+        if (!body) { res.writeHead(400); res.end('Bad'); return; }
+        const parts = body.split(DELIM);
+        if (parts.length < 2) { res.writeHead(400); res.end('Bad'); return; }
+
+        const token = parts[0];
+        const info = httpClients.get(token);
+        if (!info) { res.writeHead(401); res.end('Invalid token'); return; }
+
+        info.lastPoll = Date.now();
+        const actionData = parts.slice(1).join(DELIM);
+
+        // Relay to battle partner
+        if (info.battle_partner) {
+            const partner = httpClients.get(info.battle_partner);
+            if (partner) {
+                partner.queue.push(encode('BATTLEACTION', info.id, actionData));
+            }
+        }
 
         res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
         res.end('OK');
@@ -490,6 +579,8 @@ const httpServer = http.createServer((req, res) => {
     if (path === '/api/leave') { handleApiLeave(req, res); return; }
     if (path === '/api/battlestart') { handleApiBattleStart(req, res); return; }
     if (path === '/api/battleend') { handleApiBattleEnd(req, res); return; }
+    if (path === '/api/battlejoin') { handleApiBattleJoin(req, res); return; }
+    if (path === '/api/battleaction') { handleApiBattleAction(req, res); return; }
     if (path === '/api/list') { handleApiList(req, res); return; }
     // Also support /list for backwards compat
     if (path === '/list') { handleApiList(req, res); return; }
